@@ -19,7 +19,8 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;min-height:100%}
-body{color:var(--txt);font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);overflow-x:hidden}
+html{-webkit-text-size-adjust:100%;overflow-x:hidden}
+body{touch-action:manipulation;color:var(--txt);font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);overflow-x:hidden}
 [hidden]{display:none!important}
 
 /* Hintergrund */
@@ -93,7 +94,7 @@ h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--li
 .layout h2:first-child{margin-top:26px}
 
 /* Formular */
-form.add{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+form.add{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .full{grid-column:1/-1}
 label{display:flex;flex-direction:column;font-size:.72rem;color:var(--mut);gap:6px;letter-spacing:.8px;text-transform:uppercase;min-width:0}
 input,select{background:rgba(4,8,18,.85);border:1px solid var(--line);color:var(--txt);border-radius:12px;padding:12px 13px;font:inherit;outline:none;
@@ -634,7 +635,7 @@ $("rows").addEventListener("click", async ev => {
 const bright = n => n <= 1.5 ? [53,212,255] : n <= 2.5 ? [96,150,255] : n <= 3.5 ? [245,185,66] : [255,93,115];
 const PC = { bg:[5,8,16], panel:[10,18,38], panel2:[14,25,52], line:[30,48,92], txt:[233,240,255], mut:[128,147,186], blue:[37,99,235], cyan:[53,212,255] };
 const pretty = s => s.replace(/[_.\-]+/g, " ").trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-const APP_VERSION = "v2026.11.27-fb2";
+const APP_VERSION = "v2026.11.27-fb3";
 
 async function exportPdf(){
   const J = window.jspdf && window.jspdf.jsPDF;
