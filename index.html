@@ -389,7 +389,7 @@ function ask(title, text, okLabel, danger){
 }
 
 /* ---------- Auth ---------- */
-function showLogin(){ $("app").hidden = true; $("login").hidden = false; data = []; profileName = ""; myRole = "owner"; applyRole(); }
+function showLogin(){ if (unsub){ unsub(); unsub = null; } $("app").hidden = true; $("login").hidden = false; data = []; profileName = ""; myRole = "owner"; applyRole(); }
 async function showApp(){ $("login").hidden = true; $("app").hidden = false; await loadProfile(); await loadData(); }
 
 function applyRole(){
@@ -434,16 +434,18 @@ $("out").onclick = () => auth.signOut();
 auth.onAuthStateChanged(user => { user ? showApp() : showLogin(); });
 
 /* ---------- Daten ---------- */
-async function loadData(){
+let unsub = null;
+function loadData(){   // Live-Listener: Änderungen erscheinen sofort, auch von anderen Geräten
+  if (unsub) unsub();
   const col = fs.collection("noten");
   const q = myRole === "guest" ? col : col.where("userId", "==", auth.currentUser.uid);   // Besitzer: nur eigene (Regel verlangt das)
-  const { data: snap, error } = await db(() => q.get());
-  if (error){ toast("Fehler beim Laden: " + (error.message || error)); return; }
-  data = snap.docs.map(d => { const r = d.data(); return {
-    id: d.id, fach: r.fach, note: r.note == null ? null : Number(r.note),
-    p: r.punkte == null ? null : Number(r.punkte), pm: r.punkte_max == null ? null : Number(r.punkte_max), datum: r.datum }; });
-  data.sort((a, b) => b.datum.localeCompare(a.datum));
-  render();
+  unsub = q.onSnapshot(snap => {
+    data = snap.docs.map(d => { const r = d.data(); return {
+      id: d.id, fach: r.fach, note: r.note == null ? null : Number(r.note),
+      p: r.punkte == null ? null : Number(r.punkte), pm: r.punkte_max == null ? null : Number(r.punkte_max), datum: r.datum }; });
+    data.sort((a, b) => b.datum.localeCompare(a.datum));
+    render();
+  }, error => toast("Fehler beim Laden: " + (error.message || error)));
 }
 
 function buildYears(){
@@ -610,7 +612,6 @@ $("f").addEventListener("submit", async ev => {
 
   if (selYear !== "all") selYear = datum.slice(0, 4);
   resetForm();
-  loadData();
 });
 
 /* ---------- Tabelle: bearbeiten / löschen ---------- */
@@ -626,14 +627,13 @@ $("rows").addEventListener("click", async ev => {
   const { error } = await db(() => fs.collection("noten").doc(e.id).delete());
   if (error){ toast("Fehler beim Löschen: " + (error.message || error)); return; }
   if (editId === e.id) resetForm();
-  loadData();
 });
 
 /* ---------- PDF-Export ---------- */
 const bright = n => n <= 1.5 ? [53,212,255] : n <= 2.5 ? [96,150,255] : n <= 3.5 ? [245,185,66] : [255,93,115];
 const PC = { bg:[5,8,16], panel:[10,18,38], panel2:[14,25,52], line:[30,48,92], txt:[233,240,255], mut:[128,147,186], blue:[37,99,235], cyan:[53,212,255] };
 const pretty = s => s.replace(/[_.\-]+/g, " ").trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-const APP_VERSION = "v2026.11.24-fb";
+const APP_VERSION = "v2026.11.27-fb";
 
 async function exportPdf(){
   const J = window.jspdf && window.jspdf.jsPDF;
