@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function hasProfile() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+    function role() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role;
+    }
+    function isOwner() { return hasProfile() && role() == 'owner'; }
+    function isGuest() { return hasProfile() && role() == 'guest'; }
+
+    function validNote(d) {
+      return d.keys().hasOnly(['userId', 'fach', 'note', 'punkte', 'punkte_max', 'datum', 'created_at'])
+        && d.userId == request.auth.uid
+        && d.fach is string && d.fach.size() > 0 && d.fach.size() <= 80
+        && d.datum is string && d.datum.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (d.note == null || (d.note is number && d.note >= 1 && d.note <= 6))
+        && (d.punkte == null || d.punkte is number)
+        && (d.punkte_max == null || d.punkte_max is number);
+    }
+
+    // Rollen werden nur in der Firebase-Konsole gepflegt, nie über die Webseite
+    match /profiles/{uid} {
+      allow read: if hasProfile()
+        && (request.auth.uid == uid || (isGuest() && resource.data.role == 'owner'));
+      allow write: if false;
+    }
+
+    // Gäste dürfen lesen, nur der Besitzer darf schreiben
+    match /noten/{id} {
+      allow read: if isGuest() || (isOwner() && resource.data.userId == request.auth.uid);
+      allow create: if isOwner() && validNote(request.resource.data);
+      allow update: if isOwner() && resource.data.userId == request.auth.uid && validNote(request.resource.data);
+      allow delete: if isOwner() && resource.data.userId == request.auth.uid;
+    }
+  }
+}

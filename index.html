@@ -6,7 +6,9 @@
 <meta name="theme-color" content="#04060c">
 <meta name="robots" content="noindex,nofollow">
 <title>Notenheft</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <style>
@@ -326,12 +328,18 @@ input:disabled{opacity:.4;cursor:not-allowed}
 <div id="toast" hidden></div>
 
 <script>
-const SUPABASE_URL = "https://xezbifbtgzqcahjlepbr.supabase.co";
-const SUPABASE_KEY = "sb_publishable_4kJ1z2IEezoasaVPuXa3Iw_5B7n6T_N";
+// Firebase-Web-Konfiguration (öffentlich, kein Geheimnis; geschützt wird über Login + Firestore-Regeln)
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBeSCRn3lVXvu5W3fi9cDztKnmnqRkX1H8",
+  authDomain: "notenheft-fe525.firebaseapp.com",
+  projectId: "notenheft-fe525",
+  appId: "1:776729545162:web:8fb1e0daa6cff7d975e733"
+};
 let profileName = "";   // Name des Besitzers, aus der Datenbank (Tabelle "profiles")
 let myRole = "owner";   // "owner" oder "guest" (nur Ansicht), aus der Datenbank
 
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth = firebase.auth(), fs = firebase.firestore();
 const $ = id => document.getElementById(id);
 let data = [];
 let editId = null;
@@ -357,13 +365,14 @@ function toast(msg){
 }
 
 /* Netzwerkfehler (z. B. "Load failed" am Handy) einmal automatisch wiederholen */
-async function db(fn){
-  let r = await fn();
-  if (r.error && /load failed|failed to fetch|network|timeout/i.test(r.error.message || "")){
-    await new Promise(s => setTimeout(s, 800));
-    r = await fn();
+async function db(fn){   // liefert { data } oder { error }; ein Wiederholungsversuch bei Netzproblemen
+  for (let i = 0; i < 2; i++){
+    try { return { data: await fn() }; }
+    catch (e){
+      if (i === 0 && /unavailable|network|failed|timeout/i.test((e.code || "") + " " + (e.message || ""))){ await new Promise(r => setTimeout(r, 800)); continue; }
+      return { error: e };
+    }
   }
-  return r;
 }
 
 /* ---------- Dialog ---------- */
@@ -391,16 +400,18 @@ function applyRole(){
 /* Name des angemeldeten Users aus der Datenbank (Tabelle "profiles") */
 async function loadProfile(){
   try {
-    const { data: { session } } = await sb.auth.getSession();
-    const uid = session && session.user && session.user.id;
-    const { data: rows } = await sb.from("profiles").select("id, display_name, role");
-    const list = rows || [];
-    const me = list.find(r => r.id === uid);
-    const owner = list.find(r => r.role === "owner");
+    const user = auth.currentUser;
+    const mine = await fs.collection("profiles").doc(user.uid).get();
+    const me = mine.exists ? mine.data() : null;
     myRole = me && me.role === "guest" ? "guest" : "owner";
-    profileName = (owner && owner.display_name) || (me && me.display_name) || "";
+    let ownerName = me && me.role === "owner" ? me.display_name : "";
+    if (!ownerName && myRole === "guest"){
+      const o = await fs.collection("profiles").where("role", "==", "owner").limit(1).get();
+      if (!o.empty) ownerName = o.docs[0].data().display_name;
+    }
+    profileName = ownerName || (me && me.display_name) || "";
     if (!profileName) {   // Notlösung: aus der Anmelde-E-Mail ableiten
-      const local = ((session && session.user && session.user.email) || "").split("@")[0];
+      const local = (user.email || "").split("@")[0];
       profileName = local ? pretty(local) : "";
     }
   } catch (_) {}
@@ -412,27 +423,26 @@ $("lf").addEventListener("submit", async ev => {
   $("lerr").textContent = ""; $("lb").disabled = true;
   let email = $("u").value.trim().toLowerCase();
   if (!email.includes("@")) email += "@example.com";   // Kurzname, z. B. "guest"
-  const { error } = await sb.auth.signInWithPassword({ email, password: $("pw").value });
+  let error = null;
+  try { await auth.signInWithEmailAndPassword(email, $("pw").value); } catch (e){ error = e; }
   $("lb").disabled = false;
-  if (error){ $("lerr").textContent = /load failed|fetch|network/i.test(error.message) ? "Keine Verbindung. Bitte nochmal versuchen." : "E-Mail oder Passwort falsch."; return; }
+  if (error){ $("lerr").textContent = /network|unavailable/i.test(error.code || "") ? "Keine Verbindung. Bitte nochmal versuchen." : /too-many/i.test(error.code || "") ? "Zu viele Versuche. Bitte kurz warten." : "E-Mail oder Passwort falsch."; return; }
   $("pw").value = "";
-  showApp();
 });
 
-$("out").onclick = async () => { await sb.auth.signOut(); showLogin(); };
-sb.auth.onAuthStateChange(event => { if (event === "SIGNED_OUT") showLogin(); });
-
-(async () => {
-  const { data: { session } } = await sb.auth.getSession();
-  session ? showApp() : showLogin();
-})();
+$("out").onclick = () => auth.signOut();
+auth.onAuthStateChanged(user => { user ? showApp() : showLogin(); });
 
 /* ---------- Daten ---------- */
 async function loadData(){
-  const { data: rows, error } = await db(() => sb.from("noten").select("*").order("datum", { ascending: false }));
-  if (error){ toast("Fehler beim Laden: " + error.message); return; }
-  data = rows.map(r => ({ id: r.id, fach: r.fach, note: r.note == null ? null : Number(r.note),
-    p: r.punkte == null ? null : Number(r.punkte), pm: r.punkte_max == null ? null : Number(r.punkte_max), datum: r.datum }));
+  const col = fs.collection("noten");
+  const q = myRole === "guest" ? col : col.where("userId", "==", auth.currentUser.uid);   // Besitzer: nur eigene (Regel verlangt das)
+  const { data: snap, error } = await db(() => q.get());
+  if (error){ toast("Fehler beim Laden: " + (error.message || error)); return; }
+  data = snap.docs.map(d => { const r = d.data(); return {
+    id: d.id, fach: r.fach, note: r.note == null ? null : Number(r.note),
+    p: r.punkte == null ? null : Number(r.punkte), pm: r.punkte_max == null ? null : Number(r.punkte_max), datum: r.datum }; });
+  data.sort((a, b) => b.datum.localeCompare(a.datum));
   render();
 }
 
@@ -583,21 +593,20 @@ $("f").addEventListener("submit", async ev => {
   const known = data.find(e => key(e.fach) === key(fach));
   if (known) fach = known.fach;
   const datum = $("datum").value;
-  const row = { fach, note, punkte: p, punkte_max: pm, datum };
+  const row = { fach, note, punkte: p, punkte_max: pm, datum, userId: auth.currentUser.uid };
 
   $("sb").disabled = true;
   let error;
   if (editId){
     const ok = await ask("Änderung speichern?", `${fach} · Note ${noteStr(note)} · ${fmtDate(datum)} überschreibt den bisherigen Eintrag.`, "Speichern");
     if (!ok){ $("sb").disabled = false; return; }
-    ({ error } = await db(() => sb.from("noten").update(row).eq("id", editId)));
+    ({ error } = await db(() => fs.collection("noten").doc(editId).update(row)));
   } else {
-    const ins = { ...row, id: crypto.randomUUID() };   // feste ID: ein Wiederholungsversuch kann nichts doppelt anlegen
-    ({ error } = await db(() => sb.from("noten").insert(ins)));
-    if (error && error.code === "23505") error = null;
+    const id = crypto.randomUUID();   // feste ID: ein Wiederholungsversuch überschreibt statt zu verdoppeln
+    ({ error } = await db(() => fs.collection("noten").doc(id).set({ ...row, created_at: firebase.firestore.FieldValue.serverTimestamp() })));
   }
   $("sb").disabled = false;
-  if (error){ toast("Fehler beim Speichern: " + error.message); return; }
+  if (error){ toast("Fehler beim Speichern: " + (error.message || error)); return; }
 
   if (selYear !== "all") selYear = datum.slice(0, 4);
   resetForm();
@@ -614,8 +623,8 @@ $("rows").addEventListener("click", async ev => {
 
   const ok = await ask("Eintrag löschen?", `${e.fach} · Note ${noteStr(e.note)} · ${fmtDate(e.datum)} wird endgültig gelöscht.`, "Löschen", true);
   if (!ok) return;
-  const { error } = await db(() => sb.from("noten").delete().eq("id", e.id));
-  if (error){ toast("Fehler beim Löschen: " + error.message); return; }
+  const { error } = await db(() => fs.collection("noten").doc(e.id).delete());
+  if (error){ toast("Fehler beim Löschen: " + (error.message || error)); return; }
   if (editId === e.id) resetForm();
   loadData();
 });
@@ -624,7 +633,7 @@ $("rows").addEventListener("click", async ev => {
 const bright = n => n <= 1.5 ? [53,212,255] : n <= 2.5 ? [96,150,255] : n <= 3.5 ? [245,185,66] : [255,93,115];
 const PC = { bg:[5,8,16], panel:[10,18,38], panel2:[14,25,52], line:[30,48,92], txt:[233,240,255], mut:[128,147,186], blue:[37,99,235], cyan:[53,212,255] };
 const pretty = s => s.replace(/[_.\-]+/g, " ").trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-const APP_VERSION = "v2026.10.16-a";
+const APP_VERSION = "v2026.11.24-fb";
 
 async function exportPdf(){
   const J = window.jspdf && window.jspdf.jsPDF;
